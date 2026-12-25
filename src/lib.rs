@@ -59,7 +59,13 @@ fn fold(v: u64) -> u32 {
 
 #[inline]
 fn hash_with_seed<T: Hash + ?Sized>(iter: u64, v: &T) -> u64 {
-    let mut state = wyhash::WyHash::with_seed(1 << (iter + iter));
+    // Iteration 32 would shift 1u64 left by 64 and panic in debug builds
+    // (or wrap in release builds). Keep the original seeds for the common
+    // case and fall back to a distinct deterministic seed for later rounds.
+    let seed = 1u64
+        .checked_shl((iter + iter) as u32)
+        .unwrap_or(iter ^ 0x9E37_79B9_7F4A_7C15);
+    let mut state = wyhash::WyHash::with_seed(seed);
     v.hash(&mut state);
     state.finish()
 }
@@ -882,5 +888,20 @@ mod tests {
     fn from_ints_serial() {
         let items = (0..1000000).map(|x| x * 2);
         assert!(check_mphf(HashSet::from_iter(items)));
+    }
+}
+
+#[cfg(test)]
+mod hash_seed_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn hash_with_seed_handles_every_iteration() {
+        let mut seen = HashSet::new();
+        for iter in 0..=MAX_ITERS {
+            let h = hash_with_seed(iter, &"same-key");
+            assert!(seen.insert(h), "iteration {iter} reused a seed");
+        }
     }
 }
